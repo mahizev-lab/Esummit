@@ -1,7 +1,7 @@
 ## Player.gd
 ## CharacterBody2D controller for Everest: Summit 8849.
 ## Handles: walk, jump, coyote-time, jump-buffer, double-jump,
-##          wall-slide, wall-jump, ice-axe embed/hang, ladder climbing,
+##          wall-slide, wall-jump, ice-axe hang/haul, ladder climbing,
 ##          wind force. Sub-systems (Stamina, Oxygen, Inventory, Upgrades)
 ##          live as child nodes and communicate via EventBus.
 extends CharacterBody2D
@@ -24,7 +24,6 @@ extends CharacterBody2D
 @export var wall_jump_y:       float = -560.0
 
 @export_group("Ice Axe")
-@export var axe_embed_dist:    float = 40.0
 @export var axe_haul_force:    float = 700.0
 
 # ─── State machine ───────────────────────────────────────────────────
@@ -49,15 +48,13 @@ var _oxygen:  Node = null
 var _inv:     Node = null
 
 # ─── Node references ─────────────────────────────────────────────────
-@onready var _sprite:         PlayerSprite   = $PlayerSprite
-@onready var _wall_left:      RayCast2D      = $WallDetectorLeft
-@onready var _wall_right:     RayCast2D      = $WallDetectorRight
-@onready var _coyote_timer:   Timer          = $CoyoteTimer
-@onready var _jump_buf_timer: Timer          = $JumpBufferTimer
-@onready var _axe_embed_tmr:  Timer          = $AxeEmbedTimer
-@onready var _axe_node:       Node2D         = $IceAxe
-@onready var _axe_hitbox:     Area2D         = $IceAxe/AxeHitbox
-@onready var _footstep_timer: Timer          = $FootstepTimer
+@onready var _sprite:         PlayerSprite = $PlayerSprite
+@onready var _axe_node:       IceAxe       = $IceAxe
+@onready var _wall_left:      RayCast2D    = $WallDetectorLeft
+@onready var _wall_right:     RayCast2D    = $WallDetectorRight
+@onready var _coyote_timer:   Timer        = $CoyoteTimer
+@onready var _jump_buf_timer: Timer        = $JumpBufferTimer
+@onready var _footstep_timer: Timer        = $FootstepTimer
 
 # ─── Lifecycle ───────────────────────────────────────────────────────
 func _ready() -> void:
@@ -68,8 +65,11 @@ func _ready() -> void:
 
 	_coyote_timer.timeout.connect(func(): _coyote_active = false)
 	_jump_buf_timer.timeout.connect(func(): _jump_buffered = false)
-	_axe_embed_tmr.timeout.connect(_release_axe_embed)
-	_axe_hitbox.body_entered.connect(_on_axe_hit_terrain)
+
+	# Ice axe signals
+	_axe_node.embedded.connect(_on_axe_embedded)
+	_axe_node.released.connect(_on_axe_released)
+
 	EventBus.wind_strength_changed.connect(_on_wind_changed)
 	EventBus.player_respawned.connect(_on_respawned)
 
@@ -77,18 +77,18 @@ func _physics_process(delta: float) -> void:
 	if state == State.DEAD:
 		return
 
-	# 1. Gravity (modifies velocity.y before input is read)
+	# 1. Gravity (runs before input so floor-push is applied first)
 	_apply_gravity(delta)
-	# 2. Horizontal movement + vertical (ladder/axe)
+	# 2. Horizontal movement + vertical (ladder / axe)
 	_handle_horizontal(delta)
 	_handle_vertical(delta)
-	# 3. Jump attempt (may override velocity.y)
+	# 3. Jump (may override velocity.y; must come after vertical for axe-hang jump)
 	_try_jump()
-	# 4. Apply physics step
+	# 4. Physics step
 	move_and_slide()
-	# 5. Derive new state from collision results
+	# 5. Derive state from collision results
 	_update_state(delta)
-	# 6. Visual update
+	# 6. Sync visuals
 	_update_sprite()
 
 # ─── Input ───────────────────────────────────────────────────────────
@@ -103,18 +103,17 @@ func _unhandled_input(event: InputEvent) -> void:
 
 # ─── Gravity ─────────────────────────────────────────────────────────
 func _apply_gravity(delta: float) -> void:
+	# Ladder and axe-hang both suppress gravity
 	if _on_ladder or _axe_embedded:
 		return
 	if is_on_floor():
-		# Push into floor to keep is_on_floor() reliable
-		velocity.y = 4.0
+		velocity.y = 4.0  # keeps is_on_floor() reliable on slopes
 		return
 	var grav: float = ProjectSettings.get_setting("physics/2d/default_gravity")
-	# Faster fall than rise
 	if velocity.y > 0.0:
 		grav *= fall_gravity_mult
 	velocity.y = minf(velocity.y + grav * delta, max_fall_speed)
-	# Wall-slide clamps fall speed
+	# Wall-slide clamps fall speed (applied in gravity so it's before move_and_slide)
 	if _is_wall_touching() and velocity.y > wall_slide_speed:
 		velocity.y = wall_slide_speed
 
@@ -129,34 +128,59 @@ func _handle_horizontal(delta: float) -> void:
 		var frict := friction if is_on_floor() else air_friction
 		velocity.x = move_toward(velocity.x, _wind_force.x, frict * delta)
 
-# ─── Vertical (ladder / axe) ─────────────────────────────────────────
+# ─── Vertical (ladder / ice-axe) ─────────────────────────────────────
 func _handle_vertical(delta: float) -> void:
 	var dir := Input.get_axis("climb_up", "climb_down")
+
 	if _on_ladder:
 		velocity.y = dir * climb_speed
-		if _stamina and abs(dir) > 0.1:
+		if _stamina and absf(dir) > 0.1:
 			_stamina.drain_per_second(12.0, delta)
+
 	elif _axe_embedded:
+		# dir < 0 = climb_up: haul toward axe
 		if dir < 0.0:
-			velocity.y = move_toward(velocity.y, -axe_haul_force, 2000.0 * delta)
+			var to_axe := _axe_node.get_embed_pos() - global_position
+			if to_axe.length() < 28.0:
+				# Reached the axe — release and give a small upward boost
+				_release_axe_embed()
+				velocity.y = jump_velocity * 0.35
+			else:
+				velocity = to_axe.normalized() * axe_haul_force
 			if _stamina:
 				_stamina.drain_per_second(18.0, delta)
+		elif dir > 0.0:
+			# Hold down to slide down the rope slowly
+			velocity.y = move_toward(velocity.y, 150.0, 500.0 * delta)
+			velocity.x = move_toward(velocity.x, 0.0, 300.0 * delta)
 		else:
-			velocity.y = move_toward(velocity.y, 0.0, 600.0 * delta)
+			# Neutral hang — dampen all motion
+			velocity = velocity.move_toward(Vector2.ZERO, 600.0 * delta)
 
 # ─── Jump ────────────────────────────────────────────────────────────
 func _try_jump() -> void:
 	if not _jump_buffered:
 		return
+
+	# Axe-hang jump: release axe and leap
+	if _axe_embedded:
+		_release_axe_embed()
+		_do_jump(jump_velocity * 0.85)
+		return
+
 	if is_on_floor() or _coyote_active:
 		_do_jump(jump_velocity)
 		return
+
+	# Wall jump
 	if _is_wall_touching() and not is_on_floor():
 		var dir := 1.0 if _wall_left.is_colliding() else -1.0
 		velocity.x    = dir * wall_jump_x
 		_do_jump(wall_jump_y)
 		_can_double_jump = true   # wall-jump restores double-jump
 		return
+
+	# Double jump (costs stamina)
 	if _can_double_jump and (_stamina == null or _stamina.current >= 20.0):
 		_do_jump(double_jump_vel)
 		_can_double_jump = false
@@ -175,35 +199,30 @@ func _do_jump(v: float) -> void:
 func _update_state(delta: float) -> void:
 	var was_grounded := state in [State.IDLE, State.WALK]
 
+	if state == State.AXE_HANG and _axe_embedded:
+		return  # IceAxe signals drive exit from this state
+
 	if is_on_floor():
 		_can_double_jump = true
-		if was_grounded == false:
-			pass  # landing — reserved for land SFX
 		state = State.IDLE if absf(velocity.x) < 10.0 else State.WALK
-	elif _axe_embedded:
-		state = State.AXE_HANG
 	elif _on_ladder:
 		state = State.CLIMB
 	elif _is_wall_touching() and velocity.y > 0.0:
 		state = State.WALL_SLIDE
-		# Drain stamina while clinging to wall
 		if _stamina:
 			_stamina.drain_per_second(6.0, delta)
 	elif velocity.y < 0.0:
 		state = State.JUMP
 	else:
 		state = State.FALL
-		# Enable coyote window when walking off a ledge
+		# Coyote window: only activate when walking off a ledge (not from jump)
 		if was_grounded:
 			_coyote_active = true
 			_coyote_timer.start()
 
 # ─── Sprite update ───────────────────────────────────────────────────
 func _update_sprite() -> void:
-	# Facing direction
 	_sprite.set_facing(_facing_right)
-
-	# Map player state to sprite draw-state
 	var ds: PlayerSprite.DrawState
 	match state:
 		State.WALK:       ds = PlayerSprite.DrawState.WALK
@@ -221,26 +240,29 @@ func _try_swing_axe() -> void:
 	if _axe_embedded:
 		_release_axe_embed()
 		return
+	if _axe_node.is_in_flight():
+		return
 	if _stamina and _stamina.current < 10.0:
 		EventBus.show_notification.emit("Too tired to swing!", 1.5)
 		return
-	_axe_hitbox.monitoring = true
-	_axe_embed_tmr.start()
+	_axe_node.swing(_facing_right)
 	if _stamina:
 		_stamina.drain(10.0)
 
-func _on_axe_hit_terrain(_body: Node2D) -> void:
-	_axe_hitbox.monitoring = false
-	_axe_embedded          = true
-	_axe_embed_tmr.stop()
-	state = State.AXE_HANG
-	velocity.y = 0.0
+func _on_axe_embedded(_world_pos: Vector2) -> void:
+	_axe_embedded = true
+	state         = State.AXE_HANG
+	velocity.y    = 0.0
+
+func _on_axe_released() -> void:
+	_axe_embedded = false
+	# _update_state will set the correct state (FALL/JUMP) next frame
 
 func _release_axe_embed() -> void:
-	_axe_embedded          = false
-	_axe_hitbox.monitoring = false
+	_axe_embedded = false
+	_axe_node.release()
 
-# ─── Ladder callbacks ────────────────────────────────────────────────
+# ─── Ladder callbacks (called by ladder Area2D bodies) ───────────────
 func enter_ladder() -> void:
 	_on_ladder = true
 

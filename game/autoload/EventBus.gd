@@ -40,6 +40,11 @@ signal inventory_closed
 signal upgrade_purchased(upgrade_id: String)
 signal gear_score_changed(new_score: int)
 
+# ─── Ice axe / rope anchor signals ──────────────────────────────────
+## Emitted when the player uses a rope or ice screw from inventory.
+## Level listens and spawns an IceScrewAnchor at world_pos.
+signal rope_anchor_deployed(world_pos: Vector2)
+
 # ─── UI signals ──────────────────────────────────────────────────────
 signal show_notification(message: String, duration: float)
 signal altitude_changed(meters: float)

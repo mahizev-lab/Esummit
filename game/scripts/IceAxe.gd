@@ -45,12 +45,16 @@ func _physics_process(delta: float) -> void:
 		_State.SWINGING:
 			_velocity.y     += GRAVITY_ACCEL * delta
 			global_position += _velocity * delta
+			# Track hitbox with visual tip so embed registers at the pick head
+			if _velocity.length_squared() > 0.0:
+				_hitbox.position = _velocity.normalized() * SHAFT_LEN
 			var dist := global_position.distance_to(get_parent().global_position)
 			if dist >= MAX_RANGE:
 				_start_return()
 
 		_State.EMBEDDED:
-			global_position = _embed_pos     # pin to world
+			global_position  = _embed_pos   # pin to world
+			_hitbox.position = Vector2.ZERO # reset for next swing
 
 		_State.RETURNING:
 			var to_player := get_parent().global_position - global_position

@@ -20,7 +20,8 @@ const BASE_CAMP_Y  := 1820.0
 @onready var _checkpoints: Node2D            = $Checkpoints
 @onready var _player:      CharacterBody2D   = $Player
 
-var _checkpoint_scene := preload("res://scenes/Checkpoint.tscn")
+var _checkpoint_scene    := preload("res://scenes/Checkpoint.tscn")
+var _anchor_scene        := preload("res://scenes/IceScrewAnchor.tscn")
 
 # ─── Lifecycle ───────────────────────────────────────────────────────
 func _ready() -> void:
@@ -28,6 +29,7 @@ func _ready() -> void:
 	_create_prototype_terrain()
 	_place_checkpoints()
 	EventBus.player_respawned.connect(_on_player_respawned)
+	EventBus.rope_anchor_deployed.connect(_on_rope_anchor_deployed)
 
 func _process(_delta: float) -> void:
 	_update_altitude()
@@ -174,6 +176,11 @@ func _place_checkpoints() -> void:
 		_checkpoints.add_child(cp)
 
 # ─── Respawn ─────────────────────────────────────────────────────────
+func _on_rope_anchor_deployed(world_pos: Vector2) -> void:
+	var anchor := _anchor_scene.instantiate() as Node2D
+	anchor.global_position = world_pos
+	_mountain.add_child(anchor)
+
 func _on_player_respawned(checkpoint_index: int) -> void:
 	var cps := _checkpoints.get_children()
 	if checkpoint_index < cps.size():

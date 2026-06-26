@@ -135,6 +135,16 @@ func _on_item_used(item_id: String) -> void:
 				sta.restore(20.0)
 				remove_item("hot_drink", 1)
 				EventBus.show_notification.emit("Warmth restored!", 1.5)
+		"rope":
+			var player := get_parent()
+			if player and remove_item("rope", 1):
+				EventBus.rope_anchor_deployed.emit(player.global_position)
+				EventBus.show_notification.emit("Rope fixed! Climb it while it holds.", 3.0)
+		"ice_screw":
+			var player := get_parent()
+			if player and remove_item("ice_screw", 1):
+				EventBus.rope_anchor_deployed.emit(player.global_position)
+				EventBus.show_notification.emit("Ice screw anchored!", 2.0)
 		"tent":
 			_deploy_tent()
 		_:
