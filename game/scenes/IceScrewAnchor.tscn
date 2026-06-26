@@ -1,0 +1,24 @@
+[gd_scene load_steps=4 format=3 uid="uid://ice_screw_anchor_scene"]
+
+[ext_resource type="Script" path="res://scripts/IceScrewAnchor.gd" id="1_anchor"]
+
+[sub_resource type="RectangleShape2D" id="Rect_ladder"]
+size = Vector2(28, 180)
+
+[node name="IceScrewAnchor" type="Node2D"]
+script = ExtResource("1_anchor")
+
+[node name="LadderZone" type="Area2D" parent="."]
+## collision_layer 8 = ladder layer; Player masks layer 8 for ladder detection.
+collision_layer = 8
+collision_mask = 1
+
+[node name="LadderShape" type="CollisionShape2D" parent="LadderZone"]
+shape = SubResource("Rect_ladder")
+## Centre of the shape sits at ROPE_HEIGHT/2 below the anchor screw
+position = Vector2(0, 90)
+
+[node name="LifeTimer" type="Timer" parent="."]
+one_shot = true
+wait_time = 45.0
+autostart = false
