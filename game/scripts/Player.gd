@@ -1,21 +1,20 @@
 ## Player.gd
 ## CharacterBody2D controller for Everest: Summit 8849.
-## Handles: walk, jump, coyote-time, ice-axe embed/swing, wall-grab,
-##          ladder climbing, wind force, death / respawn.
-## Sub-systems (Stamina, Oxygen, Inventory) live in child nodes and
-## communicate via EventBus — Player just calls their public API.
+## Handles: walk, jump, coyote-time, jump-buffer, double-jump,
+##          wall-slide, wall-jump, ice-axe embed/hang, ladder climbing,
+##          wind force. Sub-systems (Stamina, Oxygen, Inventory, Upgrades)
+##          live as child nodes and communicate via EventBus.
 extends CharacterBody2D
 
 # ─── Export tuning ───────────────────────────────────────────────────
 @export_group("Movement")
 @export var walk_speed:        float = 260.0
-@export var run_speed:         float = 420.0
 @export var acceleration:      float = 1800.0
 @export var friction:          float = 2400.0
-@export var air_friction:      float = 600.0
+@export var air_friction:      float = 500.0
 @export var jump_velocity:     float = -640.0
 @export var double_jump_vel:   float = -520.0
-@export var fall_gravity_mult: float = 1.6    # faster fall than rise
+@export var fall_gravity_mult: float = 1.6
 @export var max_fall_speed:    float = 1200.0
 
 @export_group("Climbing")
@@ -25,12 +24,12 @@ extends CharacterBody2D
 @export var wall_jump_y:       float = -560.0
 
 @export_group("Ice Axe")
-@export var axe_embed_dist:    float = 40.0   # px — how far axe can reach
-@export var axe_haul_force:    float = 700.0  # upward pull force while hanging
+@export var axe_embed_dist:    float = 40.0
+@export var axe_haul_force:    float = 700.0
 
 # ─── State machine ───────────────────────────────────────────────────
 enum State {
-	IDLE, WALK, RUN, JUMP, FALL, WALL_SLIDE,
+	IDLE, WALK, JUMP, FALL, WALL_SLIDE,
 	WALL_JUMP, CLIMB, AXE_HANG, DEAD
 }
 var state: State = State.IDLE
@@ -42,16 +41,15 @@ var _jump_buffered   := false
 var _facing_right    := true
 var _on_ladder       := false
 var _axe_embedded    := false
-var _wind_force      := Vector2.ZERO   # set by WeatherSystem via EventBus
+var _wind_force      := Vector2.ZERO
 
-# Sub-system references
-var _stamina: Node  = null
-var _oxygen:  Node  = null
-var _inv:     Node  = null
+# Sub-system references (populated in _ready)
+var _stamina: Node = null
+var _oxygen:  Node = null
+var _inv:     Node = null
 
 # ─── Node references ─────────────────────────────────────────────────
-@onready var _sprite:         Sprite2D       = $Sprite2D
-@onready var _anim:           AnimationPlayer = $AnimationPlayer
+@onready var _sprite:         PlayerSprite   = $PlayerSprite
 @onready var _wall_left:      RayCast2D      = $WallDetectorLeft
 @onready var _wall_right:     RayCast2D      = $WallDetectorRight
 @onready var _coyote_timer:   Timer          = $CoyoteTimer
@@ -63,9 +61,11 @@ var _inv:     Node  = null
 
 # ─── Lifecycle ───────────────────────────────────────────────────────
 func _ready() -> void:
-	_stamina = $StaminaSystem
-	_oxygen  = $OxygenSystem
-	_inv     = $Inventory
+	_stamina = get_node_or_null("StaminaSystem")
+	_oxygen  = get_node_or_null("OxygenSystem")
+	_inv     = get_node_or_null("Inventory")
+	add_to_group("player")
+
 	_coyote_timer.timeout.connect(func(): _coyote_active = false)
 	_jump_buf_timer.timeout.connect(func(): _jump_buffered = false)
 	_axe_embed_tmr.timeout.connect(_release_axe_embed)
@@ -76,148 +76,145 @@ func _ready() -> void:
 func _physics_process(delta: float) -> void:
 	if state == State.DEAD:
 		return
-	_read_inputs(delta)
-	_apply_gravity(delta)
-	_handle_movement(delta)
-	move_and_slide()
-	_update_state()
-	_update_animation()
-	_emit_footsteps()
 
-# ─── Input reading ───────────────────────────────────────────────────
+	# 1. Gravity (modifies velocity.y before input is read)
+	_apply_gravity(delta)
+	# 2. Horizontal movement + vertical (ladder/axe)
+	_handle_horizontal(delta)
+	_handle_vertical(delta)
+	# 3. Jump attempt (may override velocity.y)
+	_try_jump()
+	# 4. Apply physics step
+	move_and_slide()
+	# 5. Derive new state from collision results
+	_update_state(delta)
+	# 6. Visual update
+	_update_sprite()
+
+# ─── Input ───────────────────────────────────────────────────────────
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_just_pressed("jump"):
 		_jump_buffered = true
 		_jump_buf_timer.start()
 	if event.is_action_just_pressed("use_ice_axe"):
 		_try_swing_axe()
+	if event.is_action_just_pressed("open_inventory"):
+		EventBus.inventory_opened.emit()
 
-func _read_inputs(delta: float) -> void:
-	var dir_x := Input.get_axis("move_left", "move_right")
-	var dir_y := Input.get_axis("climb_up",  "climb_down")
-	_handle_horizontal(dir_x, delta)
-	if _on_ladder or _axe_embedded:
-		_handle_vertical(dir_y, delta)
-	_try_jump()
-
-# ─── Movement ────────────────────────────────────────────────────────
-func _handle_horizontal(dir: float, delta: float) -> void:
-	if dir != 0.0:
-		_facing_right = dir > 0.0
-		_sprite.flip_h = !_facing_right
-		var target := walk_speed * dir
-		# Burn stamina while running (sprinting not yet toggled — reserved)
-		velocity.x = move_toward(velocity.x, target + _wind_force.x,
-								 acceleration * delta)
-	else:
-		var frict := friction if is_on_floor() else air_friction
-		velocity.x = move_toward(velocity.x, _wind_force.x, frict * delta)
-
-func _handle_vertical(dir: float, delta: float) -> void:
-	if _on_ladder:
-		velocity.y = dir * climb_speed
-		if _stamina:
-			_stamina.drain(abs(dir) * 12.0 * delta)
-	elif _axe_embedded:
-		# Haul up on the axe
-		if dir < 0.0:
-			velocity.y = move_toward(velocity.y, -axe_haul_force, 2000.0 * delta)
-			if _stamina:
-				_stamina.drain(18.0 * delta)
-		else:
-			velocity.y = move_toward(velocity.y, 0.0, 600.0 * delta)
-
+# ─── Gravity ─────────────────────────────────────────────────────────
 func _apply_gravity(delta: float) -> void:
 	if _on_ladder or _axe_embedded:
 		return
 	if is_on_floor():
+		# Push into floor to keep is_on_floor() reliable
+		velocity.y = 4.0
 		return
 	var grav: float = ProjectSettings.get_setting("physics/2d/default_gravity")
+	# Faster fall than rise
 	if velocity.y > 0.0:
 		grav *= fall_gravity_mult
 	velocity.y = minf(velocity.y + grav * delta, max_fall_speed)
-	# Wall slide slows descent
-	if _is_wall_sliding():
-		velocity.y = minf(velocity.y, wall_slide_speed)
+	# Wall-slide clamps fall speed
+	if _is_wall_touching() and velocity.y > wall_slide_speed:
+		velocity.y = wall_slide_speed
 
+# ─── Horizontal movement ─────────────────────────────────────────────
+func _handle_horizontal(delta: float) -> void:
+	var dir := Input.get_axis("move_left", "move_right")
+	if dir != 0.0:
+		_facing_right = dir > 0.0
+		var target := walk_speed * dir + _wind_force.x
+		velocity.x   = move_toward(velocity.x, target, acceleration * delta)
+	else:
+		var frict := friction if is_on_floor() else air_friction
+		velocity.x = move_toward(velocity.x, _wind_force.x, frict * delta)
+
+# ─── Vertical (ladder / axe) ─────────────────────────────────────────
+func _handle_vertical(delta: float) -> void:
+	var dir := Input.get_axis("climb_up", "climb_down")
+	if _on_ladder:
+		velocity.y = dir * climb_speed
+		if _stamina and abs(dir) > 0.1:
+			_stamina.drain_per_second(12.0, delta)
+	elif _axe_embedded:
+		if dir < 0.0:
+			velocity.y = move_toward(velocity.y, -axe_haul_force, 2000.0 * delta)
+			if _stamina:
+				_stamina.drain_per_second(18.0, delta)
+		else:
+			velocity.y = move_toward(velocity.y, 0.0, 600.0 * delta)
+
+# ─── Jump ────────────────────────────────────────────────────────────
 func _try_jump() -> void:
 	if not _jump_buffered:
 		return
-	# Ground jump
 	if is_on_floor() or _coyote_active:
 		_do_jump(jump_velocity)
 		return
-	# Wall jump
-	if _is_wall_sliding():
-		var dir := -1.0 if _wall_right.is_colliding() else 1.0
-		velocity.x = dir * wall_jump_x
+	if _is_wall_touching() and not is_on_floor():
+		var dir := 1.0 if _wall_left.is_colliding() else -1.0
+		velocity.x    = dir * wall_jump_x
 		_do_jump(wall_jump_y)
+		_can_double_jump = true   # wall-jump restores double-jump
 		return
-	# Double jump (costs stamina)
-	if _can_double_jump and _stamina and _stamina.current >= 20.0:
+	if _can_double_jump and (_stamina == null or _stamina.current >= 20.0):
 		_do_jump(double_jump_vel)
 		_can_double_jump = false
-		_stamina.drain(20.0)
+		if _stamina:
+			_stamina.drain(20.0)
 
 func _do_jump(v: float) -> void:
-	velocity.y    = v
+	velocity.y     = v
 	_coyote_active = false
 	_jump_buffered = false
 	_jump_buf_timer.stop()
 	if _stamina:
 		_stamina.drain(8.0)
 
-# ─── State transitions ───────────────────────────────────────────────
-func _update_state() -> void:
-	var was_on_floor := state in [State.IDLE, State.WALK, State.RUN]
+# ─── State machine ───────────────────────────────────────────────────
+func _update_state(delta: float) -> void:
+	var was_grounded := state in [State.IDLE, State.WALK]
+
 	if is_on_floor():
 		_can_double_jump = true
-		if not was_on_floor:
-			pass  # Landing — play land SFX (future)
-		state = _walking_state()
-	elif _is_wall_sliding():
-		state = State.WALL_SLIDE
+		if was_grounded == false:
+			pass  # landing — reserved for land SFX
+		state = State.IDLE if absf(velocity.x) < 10.0 else State.WALK
 	elif _axe_embedded:
 		state = State.AXE_HANG
 	elif _on_ladder:
 		state = State.CLIMB
+	elif _is_wall_touching() and velocity.y > 0.0:
+		state = State.WALL_SLIDE
+		# Drain stamina while clinging to wall
+		if _stamina:
+			_stamina.drain_per_second(6.0, delta)
 	elif velocity.y < 0.0:
 		state = State.JUMP
 	else:
 		state = State.FALL
-		# Enable coyote when falling off ledge
-		if was_on_floor:
+		# Enable coyote window when walking off a ledge
+		if was_grounded:
 			_coyote_active = true
 			_coyote_timer.start()
 
-func _walking_state() -> State:
-	if abs(velocity.x) > 10.0:
-		return State.WALK
-	return State.IDLE
+# ─── Sprite update ───────────────────────────────────────────────────
+func _update_sprite() -> void:
+	# Facing direction
+	_sprite.set_facing(_facing_right)
 
-func _is_wall_sliding() -> bool:
-	return (not is_on_floor()) and \
-		   (_wall_left.is_colliding() or _wall_right.is_colliding()) and \
-		   velocity.y > 0.0
-
-# ─── Animation ───────────────────────────────────────────────────────
-func _update_animation() -> void:
-	var anim_name := match_state_to_anim()
-	if _anim.has_animation(anim_name) and _anim.current_animation != anim_name:
-		_anim.play(anim_name)
-
-func match_state_to_anim() -> String:
+	# Map player state to sprite draw-state
+	var ds: PlayerSprite.DrawState
 	match state:
-		State.IDLE:       return "idle"
-		State.WALK:       return "walk"
-		State.RUN:        return "run"
-		State.JUMP:       return "jump"
-		State.FALL:       return "fall"
-		State.WALL_SLIDE: return "wall_slide"
-		State.CLIMB:      return "climb"
-		State.AXE_HANG:   return "axe_hang"
-		State.DEAD:       return "dead"
-		_:                return "idle"
+		State.WALK:       ds = PlayerSprite.DrawState.WALK
+		State.JUMP:       ds = PlayerSprite.DrawState.JUMP
+		State.FALL:       ds = PlayerSprite.DrawState.FALL
+		State.WALL_SLIDE: ds = PlayerSprite.DrawState.WALL_SLIDE
+		State.CLIMB:      ds = PlayerSprite.DrawState.CLIMB
+		State.AXE_HANG:   ds = PlayerSprite.DrawState.AXE_HANG
+		State.DEAD:       ds = PlayerSprite.DrawState.DEAD
+		_:                ds = PlayerSprite.DrawState.IDLE
+	_sprite.set_state(ds)
 
 # ─── Ice Axe ─────────────────────────────────────────────────────────
 func _try_swing_axe() -> void:
@@ -234,16 +231,16 @@ func _try_swing_axe() -> void:
 
 func _on_axe_hit_terrain(_body: Node2D) -> void:
 	_axe_hitbox.monitoring = false
-	_axe_embedded = true
+	_axe_embedded          = true
 	_axe_embed_tmr.stop()
 	state = State.AXE_HANG
 	velocity.y = 0.0
 
 func _release_axe_embed() -> void:
-	_axe_embedded = false
+	_axe_embedded          = false
 	_axe_hitbox.monitoring = false
 
-# ─── Ladder zone callbacks (called by LadderZone area) ───────────────
+# ─── Ladder callbacks ────────────────────────────────────────────────
 func enter_ladder() -> void:
 	_on_ladder = true
 
@@ -259,7 +256,7 @@ func _on_wind_changed(strength: float) -> void:
 func die() -> void:
 	if state == State.DEAD:
 		return
-	state = State.DEAD
+	state    = State.DEAD
 	velocity = Vector2.ZERO
 	EventBus.player_died.emit()
 
@@ -269,8 +266,6 @@ func _on_respawned(_cp_index: int) -> void:
 	_on_ladder    = false
 	velocity      = Vector2.ZERO
 
-# ─── Footsteps ───────────────────────────────────────────────────────
-func _emit_footsteps() -> void:
-	if state == State.WALK and is_on_floor() and _footstep_timer.is_stopped():
-		_footstep_timer.start()
-		# AudioManager.play_sfx(footstep_sound) — wired in Step 7
+# ─── Helpers ─────────────────────────────────────────────────────────
+func _is_wall_touching() -> bool:
+	return _wall_left.is_colliding() or _wall_right.is_colliding()
