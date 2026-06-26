@@ -1,0 +1,89 @@
+[gd_scene load_steps=8 format=3 uid="uid://player_scene"]
+
+[ext_resource type="Script" path="res://scripts/Player.gd" id="1_player"]
+[ext_resource type="Script" path="res://scripts/StaminaSystem.gd" id="2_stamina"]
+[ext_resource type="Script" path="res://scripts/OxygenSystem.gd" id="3_oxygen"]
+[ext_resource type="Script" path="res://scripts/Inventory.gd" id="4_inventory"]
+[ext_resource type="Script" path="res://scripts/UpgradeSystem.gd" id="5_upgrades"]
+[ext_resource type="Script" path="res://scripts/TouchControls.gd" id="6_touch"]
+
+[sub_resource type="CapsuleShape2D" id="Cap_body"]
+radius = 16.0
+height = 48.0
+
+[sub_resource type="CapsuleShape2D" id="Cap_feet"]
+radius = 14.0
+height = 8.0
+
+[node name="Player" type="CharacterBody2D" groups=["player"]]
+collision_layer = 1
+collision_mask = 2
+script = ExtResource("1_player")
+
+[node name="Sprite2D" type="Sprite2D" parent="."]
+position = Vector2(0, -8)
+
+[node name="AnimationPlayer" type="AnimationPlayer" parent="."]
+
+[node name="BodyCollider" type="CollisionShape2D" parent="."]
+shape = SubResource("Cap_body")
+position = Vector2(0, -8)
+
+[node name="FeetRaycasts" type="Node2D" parent="."]
+
+[node name="FootLeft" type="RayCast2D" parent="FeetRaycasts"]
+target_position = Vector2(-10, 24)
+collision_mask = 2
+
+[node name="FootRight" type="RayCast2D" parent="FeetRaycasts"]
+target_position = Vector2(10, 24)
+collision_mask = 2
+
+[node name="WallDetectorLeft" type="RayCast2D" parent="."]
+target_position = Vector2(-24, 0)
+collision_mask = 2
+
+[node name="WallDetectorRight" type="RayCast2D" parent="."]
+target_position = Vector2(24, 0)
+collision_mask = 2
+
+[node name="IceAxe" type="Node2D" parent="."]
+
+[node name="AxeSprite" type="Sprite2D" parent="IceAxe"]
+position = Vector2(20, -20)
+
+[node name="AxeHitbox" type="Area2D" parent="IceAxe"]
+collision_layer = 4
+collision_mask = 2
+monitoring = false
+
+[node name="AxeCollider" type="CollisionShape2D" parent="IceAxe/AxeHitbox"]
+shape = SubResource("Cap_feet")
+
+[node name="StaminaSystem" type="Node" parent="."]
+script = ExtResource("2_stamina")
+
+[node name="OxygenSystem" type="Node" parent="."]
+script = ExtResource("3_oxygen")
+
+[node name="Inventory" type="Node" parent="."]
+script = ExtResource("4_inventory")
+
+[node name="UpgradeSystem" type="Node" parent="."]
+script = ExtResource("5_upgrades")
+
+[node name="CoyoteTimer" type="Timer" parent="."]
+wait_time = 0.12
+one_shot = true
+
+[node name="JumpBufferTimer" type="Timer" parent="."]
+wait_time = 0.1
+one_shot = true
+
+[node name="AxeEmbedTimer" type="Timer" parent="."]
+wait_time = 0.2
+one_shot = true
+
+[node name="FootstepTimer" type="Timer" parent="."]
+wait_time = 0.35
+autostart = false

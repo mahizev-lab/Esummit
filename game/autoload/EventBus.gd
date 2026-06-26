@@ -1,0 +1,46 @@
+## EventBus.gd
+## Global signal hub — all game systems communicate through here.
+## Keeps scenes decoupled: emitters don't need references to listeners.
+extends Node
+
+# ─── Player signals ─────────────────────────────────────────────────
+signal player_died
+signal player_respawned(checkpoint_index: int)
+signal player_reached_summit
+
+# ─── Stamina signals ─────────────────────────────────────────────────
+signal stamina_changed(current: float, maximum: float)
+signal stamina_depleted
+signal stamina_recovered
+
+# ─── Oxygen signals ──────────────────────────────────────────────────
+signal oxygen_changed(current: float, maximum: float)
+signal oxygen_depleted
+signal oxygen_tank_used(tanks_remaining: int)
+
+# ─── Weather signals ─────────────────────────────────────────────────
+signal weather_changed(new_weather: String)
+signal wind_strength_changed(strength: float)
+signal blizzard_started
+signal blizzard_ended
+
+# ─── Checkpoint / Save signals ───────────────────────────────────────
+signal checkpoint_reached(index: int)
+signal game_saved
+signal game_loaded
+
+# ─── Inventory signals ───────────────────────────────────────────────
+signal item_added(item_id: String, quantity: int)
+signal item_removed(item_id: String, quantity: int)
+signal item_used(item_id: String)
+signal inventory_opened
+signal inventory_closed
+
+# ─── Upgrade signals ─────────────────────────────────────────────────
+signal upgrade_purchased(upgrade_id: String)
+signal gear_score_changed(new_score: int)
+
+# ─── UI signals ──────────────────────────────────────────────────────
+signal show_notification(message: String, duration: float)
+signal altitude_changed(meters: float)
+signal game_paused(is_paused: bool)

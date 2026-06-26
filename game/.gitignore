@@ -1,0 +1,19 @@
+# Godot 4 — generated files
+.godot/
+*.uid
+*.import
+export.cfg
+export_credentials.cfg
+
+# Android build artifacts
+builds/
+*.apk
+*.aab
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Editor temp
+*.swp
+*~
