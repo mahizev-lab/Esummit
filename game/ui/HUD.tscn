@@ -40,9 +40,21 @@ horizontal_alignment = 2
 anchors_preset = 0
 offset_left = 20.0
 offset_top = 90.0
-offset_right = 280.0
-offset_bottom = 170.0
-theme_override_constants/separation = 10
+offset_right = 300.0
+offset_bottom = 270.0
+theme_override_constants/separation = 8
+
+[node name="HealthBarContainer" type="HBoxContainer" parent="StatusBars"]
+
+[node name="HealthIcon" type="Label" parent="HealthBarContainer"]
+text = "❤"
+theme_override_font_sizes/font_size = 20
+
+[node name="HealthBar" type="ProgressBar" parent="HealthBarContainer"]
+custom_minimum_size = Vector2(180, 22)
+value = 100.0
+max_value = 100.0
+show_percentage = false
 
 [node name="StaminaBarContainer" type="HBoxContainer" parent="StatusBars"]
 
@@ -68,6 +80,12 @@ value = 100.0
 max_value = 100.0
 show_percentage = false
 
+[node name="FrostbiteLabel" type="Label" parent="StatusBars"]
+visible = false
+text = "❄ Mild Frostbite"
+theme_override_font_sizes/font_size = 18
+modulate = Color(0.55, 0.80, 1.0, 1.0)
+
 [node name="NotificationLabel" type="Label" parent="."]
 anchors_preset = 6
 anchor_left = 0.5
@@ -87,7 +105,6 @@ modulate = Color(1, 1, 1, 0)
 one_shot = true
 
 [node name="ExhaustionOverlay" type="ColorRect" parent="."]
-## Full-screen red tint that pulses during exhaustion.
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
@@ -96,12 +113,20 @@ color = Color(0.82, 0.04, 0.04, 1.0)
 modulate = Color(1, 1, 1, 0)
 
 [node name="HypoxiaOverlay" type="ColorRect" parent="."]
-## Full-screen blue tint that ramps up as oxygen approaches zero.
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
 mouse_filter = 2
 color = Color(0.04, 0.12, 0.65, 1.0)
+modulate = Color(1, 1, 1, 0)
+
+[node name="DamageFlashOverlay" type="ColorRect" parent="."]
+## Brief full-screen flash on fall damage, hypoxia kill, etc.
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+color = Color(0.90, 0.08, 0.08, 1.0)
 modulate = Color(1, 1, 1, 0)
 
 [node name="TouchControls" type="Control" parent="."]

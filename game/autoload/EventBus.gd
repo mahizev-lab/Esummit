@@ -45,6 +45,14 @@ signal gear_score_changed(new_score: int)
 ## Level listens and spawns an IceScrewAnchor at world_pos.
 signal rope_anchor_deployed(world_pos: Vector2)
 
+# ─── Health signals ──────────────────────────────────────────────────
+signal health_changed(current: float, maximum: float)
+signal health_depleted
+signal frostbite_changed(stage: int)   # 0 = none  1 = mild  2 = severe
+## Emitted by HealthSystem.take_damage() for non-cold sources (fall, hypoxia).
+## HUD uses this to briefly flash the screen red/orange.
+signal damage_flash(source: String)
+
 # ─── UI signals ──────────────────────────────────────────────────────
 signal show_notification(message: String, duration: float)
 signal altitude_changed(meters: float)

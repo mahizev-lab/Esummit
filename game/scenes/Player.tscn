@@ -1,4 +1,4 @@
-[gd_scene load_steps=9 format=3 uid="uid://player_scene"]
+[gd_scene load_steps=10 format=3 uid="uid://player_scene"]
 
 [ext_resource type="Script" path="res://scripts/Player.gd" id="1_player"]
 [ext_resource type="Script" path="res://scripts/PlayerSprite.gd" id="2_sprite"]
@@ -7,6 +7,7 @@
 [ext_resource type="Script" path="res://scripts/Inventory.gd" id="5_inventory"]
 [ext_resource type="Script" path="res://scripts/UpgradeSystem.gd" id="6_upgrades"]
 [ext_resource type="Script" path="res://scripts/IceAxe.gd" id="7_axe"]
+[ext_resource type="Script" path="res://scripts/HealthSystem.gd" id="8_health"]
 
 [sub_resource type="CapsuleShape2D" id="Cap_body"]
 radius = 16.0
@@ -62,6 +63,9 @@ script = ExtResource("5_inventory")
 
 [node name="UpgradeSystem" type="Node" parent="."]
 script = ExtResource("6_upgrades")
+
+[node name="HealthSystem" type="Node" parent="."]
+script = ExtResource("8_health")
 
 [node name="CoyoteTimer" type="Timer" parent="."]
 wait_time = 0.12

@@ -70,11 +70,18 @@ func _check_hypoxia(delta: float) -> void:
 		EventBus.show_notification.emit(
 			"⚠ Hypoxia! %d s before collapse!" % maxi(secs_left, 0), 4.0)
 
-	# Kill after full delay — Step 5 replaces this with a health system
+	# Kill after full delay — route through HealthSystem so death is authoritative.
 	if _hypoxia_death_timer >= HYPOXIA_DEATH_DELAY:
 		var parent := get_parent()
-		if parent.has_method("die"):
-			parent.die()
+		var hp: Node = parent.get_node_or_null("HealthSystem")
+		if hp != null:
+			hp.take_damage(9999.0, "hypoxia")   # lethal dose; HealthSystem emits player_died
+		else:
+			# HealthSystem missing — emit parity signals before player_died so HUD
+			# and any health listener see a consistent terminal state.
+			push_error("OxygenSystem: HealthSystem child not found on Player — check Player.tscn!")
+			EventBus.health_depleted.emit()
+			EventBus.player_died.emit()
 
 # ─── Public API ──────────────────────────────────────────────────────
 func use_tank() -> bool:

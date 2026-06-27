@@ -2,8 +2,9 @@
 ## CharacterBody2D controller for Everest: Summit 8849.
 ## Handles: walk, jump, coyote-time, jump-buffer, double-jump,
 ##          wall-slide, wall-jump, ice-axe hang/haul, ladder climbing,
-##          wind force. Sub-systems (Stamina, Oxygen, Inventory, Upgrades)
-##          live as child nodes and communicate via EventBus.
+##          wind force, fall-damage detection.
+## Sub-systems (Stamina, Oxygen, Health, Inventory, Upgrades) live as
+## child nodes and communicate via EventBus.
 extends CharacterBody2D
 
 # ─── Export tuning ───────────────────────────────────────────────────
@@ -34,17 +35,18 @@ enum State {
 var state: State = State.IDLE
 
 # ─── Internal tracking ───────────────────────────────────────────────
-var _can_double_jump := false
-var _coyote_active   := false
-var _jump_buffered   := false
-var _facing_right    := true
-var _on_ladder       := false
-var _axe_embedded    := false
-var _wind_force      := Vector2.ZERO
+var _can_double_jump  := false
+var _coyote_active    := false
+var _jump_buffered    := false
+var _facing_right     := true
+var _on_ladder        := false
+var _axe_embedded     := false
+var _wind_force       := Vector2.ZERO
 
 # Sub-system references (populated in _ready)
 var _stamina: Node = null
 var _oxygen:  Node = null
+var _health:  Node = null
 var _inv:     Node = null
 
 # ─── Node references ─────────────────────────────────────────────────
@@ -60,6 +62,7 @@ var _inv:     Node = null
 func _ready() -> void:
 	_stamina = get_node_or_null("StaminaSystem")
 	_oxygen  = get_node_or_null("OxygenSystem")
+	_health  = get_node_or_null("HealthSystem")
 	_inv     = get_node_or_null("Inventory")
 	add_to_group("player")
 
@@ -77,6 +80,9 @@ func _physics_process(delta: float) -> void:
 	if state == State.DEAD:
 		return
 
+	# Snapshot grounded state BEFORE gravity/movement alter it (for fall-damage detection).
+	var grounded_last_frame := is_on_floor()
+
 	# 1. Gravity (runs before input so floor-push is applied first)
 	_apply_gravity(delta)
 	# 2. Horizontal movement + vertical (ladder / axe)
@@ -84,11 +90,15 @@ func _physics_process(delta: float) -> void:
 	_handle_vertical(delta)
 	# 3. Jump (may override velocity.y; must come after vertical for axe-hang jump)
 	_try_jump()
-	# 4. Physics step
+	# 4. Physics step — capture downward speed just before slide resolves
+	var pre_slide_vy := velocity.y
 	move_and_slide()
-	# 5. Derive state from collision results
+	# 5. Fall-damage: player just landed after being airborne with downward velocity
+	if is_on_floor() and not grounded_last_frame and pre_slide_vy > 0.0 and _health != null:
+		_health.take_fall_damage(pre_slide_vy)
+	# 6. Derive state from collision results
 	_update_state(delta)
-	# 6. Sync visuals
+	# 7. Sync visuals
 	_update_sprite()
 
 # ─── Input ───────────────────────────────────────────────────────────
@@ -121,20 +131,26 @@ func _apply_gravity(delta: float) -> void:
 func _handle_horizontal(delta: float) -> void:
 	var dir := Input.get_axis("move_left", "move_right")
 
-	# Speed multipliers — stack multiplicatively
+	# Speed multipliers — evaluated in priority order (worst penalty wins first).
 	var speed_mult := 1.0
 	if _stamina != null and _stamina.is_exhausted:
 		speed_mult *= 0.50   # exhausted: 50% speed
 	elif _oxygen != null and _oxygen.is_low_oxygen:
 		speed_mult *= 0.70   # low O₂: 70% speed (not stacked with exhaustion)
+	# Frostbite speed penalty stacks on top of the above.
+	if _health != null:
+		match _health.frostbite_stage:
+			1: speed_mult *= 0.90   # mild frostbite: −10%
+			2: speed_mult *= 0.75   # severe frostbite: −25%
 
 	if dir != 0.0:
 		_facing_right = dir > 0.0
 		var target := walk_speed * speed_mult * dir + _wind_force.x
 		velocity.x   = move_toward(velocity.x, target, acceleration * delta)
-		# Sustained running drains stamina (only on ground, not when already exhausted)
+		# Sustained running drains stamina (on ground only, not when already exhausted).
+		# Severe frostbite increases all stamina costs by 20%.
 		if is_on_floor() and _stamina != null and not _stamina.is_exhausted:
-			_stamina.drain_per_second(6.0, delta)
+			_stamina.drain_per_second(6.0 * _frostbite_drain_mult(), delta)
 	else:
 		var frict := friction if is_on_floor() else air_friction
 		velocity.x = move_toward(velocity.x, _wind_force.x, frict * delta)
@@ -146,7 +162,7 @@ func _handle_vertical(delta: float) -> void:
 	if _on_ladder:
 		velocity.y = dir * climb_speed
 		if _stamina and absf(dir) > 0.1:
-			_stamina.drain_per_second(12.0, delta)
+			_stamina.drain_per_second(12.0 * _frostbite_drain_mult(), delta)
 
 	elif _axe_embedded:
 		# dir < 0 = climb_up: haul toward axe
@@ -159,7 +175,7 @@ func _handle_vertical(delta: float) -> void:
 			else:
 				velocity = to_axe.normalized() * axe_haul_force
 			if _stamina:
-				_stamina.drain_per_second(18.0, delta)
+				_stamina.drain_per_second(18.0 * _frostbite_drain_mult(), delta)
 		elif dir > 0.0:
 			# Hold down to slide down the rope slowly
 			velocity.y = move_toward(velocity.y, 150.0, 500.0 * delta)
@@ -227,7 +243,7 @@ func _update_state(delta: float) -> void:
 	elif _is_wall_touching() and velocity.y > 0.0:
 		state = State.WALL_SLIDE
 		if _stamina:
-			_stamina.drain_per_second(6.0, delta)
+			_stamina.drain_per_second(6.0 * _frostbite_drain_mult(), delta)
 	elif velocity.y < 0.0:
 		state = State.JUMP
 	else:
@@ -308,3 +324,10 @@ func _on_respawned(_cp_index: int) -> void:
 # ─── Helpers ─────────────────────────────────────────────────────────
 func _is_wall_touching() -> bool:
 	return _wall_left.is_colliding() or _wall_right.is_colliding()
+
+## Returns 1.2 under severe frostbite, 1.0 otherwise.
+## Multiplied into all stamina drain calls so frostbite increases expenditure.
+func _frostbite_drain_mult() -> float:
+	if _health != null and _health.frostbite_stage >= 2:
+		return 1.20
+	return 1.0
