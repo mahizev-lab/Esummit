@@ -120,10 +120,21 @@ func _apply_gravity(delta: float) -> void:
 # ─── Horizontal movement ─────────────────────────────────────────────
 func _handle_horizontal(delta: float) -> void:
 	var dir := Input.get_axis("move_left", "move_right")
+
+	# Speed multipliers — stack multiplicatively
+	var speed_mult := 1.0
+	if _stamina != null and _stamina.is_exhausted:
+		speed_mult *= 0.50   # exhausted: 50% speed
+	elif _oxygen != null and _oxygen.is_low_oxygen:
+		speed_mult *= 0.70   # low O₂: 70% speed (not stacked with exhaustion)
+
 	if dir != 0.0:
 		_facing_right = dir > 0.0
-		var target := walk_speed * dir + _wind_force.x
+		var target := walk_speed * speed_mult * dir + _wind_force.x
 		velocity.x   = move_toward(velocity.x, target, acceleration * delta)
+		# Sustained running drains stamina (only on ground, not when already exhausted)
+		if is_on_floor() and _stamina != null and not _stamina.is_exhausted:
+			_stamina.drain_per_second(6.0, delta)
 	else:
 		var frict := friction if is_on_floor() else air_friction
 		velocity.x = move_toward(velocity.x, _wind_force.x, frict * delta)
@@ -160,6 +171,12 @@ func _handle_vertical(delta: float) -> void:
 # ─── Jump ────────────────────────────────────────────────────────────
 func _try_jump() -> void:
 	if not _jump_buffered:
+		return
+
+	# Cannot jump at all when exhausted
+	if _stamina != null and _stamina.is_exhausted:
+		_jump_buffered = false
+		_jump_buf_timer.stop()
 		return
 
 	# Axe-hang jump: release axe and leap

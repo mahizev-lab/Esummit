@@ -86,6 +86,24 @@ modulate = Color(1, 1, 1, 0)
 [node name="NotificationTimer" type="Timer" parent="."]
 one_shot = true
 
+[node name="ExhaustionOverlay" type="ColorRect" parent="."]
+## Full-screen red tint that pulses during exhaustion.
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+color = Color(0.82, 0.04, 0.04, 1.0)
+modulate = Color(1, 1, 1, 0)
+
+[node name="HypoxiaOverlay" type="ColorRect" parent="."]
+## Full-screen blue tint that ramps up as oxygen approaches zero.
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+color = Color(0.04, 0.12, 0.65, 1.0)
+modulate = Color(1, 1, 1, 0)
+
 [node name="TouchControls" type="Control" parent="."]
 anchors_preset = 15
 anchor_right = 1.0

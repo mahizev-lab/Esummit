@@ -1,61 +1,151 @@
 ## HUD.gd
-## In-game overlay: altitude, stamina bar, oxygen bar, gear score,
-## notification toasts, and the touch control layer.
-## Listens to EventBus — no direct player reference needed.
+## In-game overlay: altitude, stamina bar, oxygen bar, zone label,
+## gear score, notification toasts, exhaustion/hypoxia overlays,
+## and the touch control layer.
+## Pure EventBus listener — holds no direct player reference.
 extends Control
 
 # ─── Node refs ───────────────────────────────────────────────────────
-@onready var _altitude_label:  Label      = $TopBar/AltitudeLabel
-@onready var _gear_label:      Label      = $TopBar/GearLabel
-@onready var _stamina_bar:     ProgressBar = $StatusBars/StaminaBar
-@onready var _oxygen_bar:      ProgressBar = $StatusBars/OxygenBar
-@onready var _zone_label:      Label      = $TopBar/ZoneLabel
-@onready var _notify_label:    Label      = $NotificationLabel
-@onready var _notify_timer:    Timer      = $NotificationTimer
-@onready var _touch_controls:  Control    = $TouchControls
+@onready var _altitude_label    : Label       = $TopBar/AltitudeLabel
+@onready var _gear_label        : Label       = $TopBar/GearLabel
+@onready var _stamina_bar       : ProgressBar = $StatusBars/StaminaBarContainer/StaminaBar
+@onready var _oxygen_bar        : ProgressBar = $StatusBars/OxygenBarContainer/OxygenBar
+@onready var _zone_label        : Label       = $TopBar/ZoneLabel
+@onready var _notify_label      : Label       = $NotificationLabel
+@onready var _notify_timer      : Timer       = $NotificationTimer
+@onready var _touch_controls    : Control     = $TouchControls
+@onready var _exhaust_overlay   : ColorRect   = $ExhaustionOverlay
+@onready var _hypoxia_overlay   : ColorRect   = $HypoxiaOverlay
 
-# Tween for notification fade
-var _notify_tween: Tween = null
+# ─── Cached style references (mutated instead of duplicated each frame)
+var _sta_fill : StyleBoxFlat = null
+var _oxy_fill : StyleBoxFlat = null
+
+# ─── Tweens ──────────────────────────────────────────────────────────
+var _notify_tween  : Tween = null
+var _exhaust_tween : Tween = null
+var _o2_pulse_tween: Tween = null
 
 # ─── Lifecycle ───────────────────────────────────────────────────────
 func _ready() -> void:
-	_connect_signals()
-	_notify_label.modulate.a = 0.0
+	_setup_bar_styles()
+	_notify_label.modulate.a  = 0.0
+	_exhaust_overlay.modulate.a = 0.0
+	_hypoxia_overlay.modulate.a = 0.0
 	_notify_timer.timeout.connect(_hide_notification)
+	_connect_signals()
 
 func _connect_signals() -> void:
 	EventBus.stamina_changed.connect(_on_stamina_changed)
+	EventBus.stamina_depleted.connect(_on_stamina_depleted)
+	EventBus.stamina_recovered.connect(_on_stamina_recovered)
 	EventBus.oxygen_changed.connect(_on_oxygen_changed)
+	EventBus.oxygen_depleted.connect(_on_oxygen_depleted)
 	EventBus.altitude_changed.connect(_on_altitude_changed)
 	EventBus.gear_score_changed.connect(_on_gear_changed)
 	EventBus.show_notification.connect(_show_notification)
 	EventBus.weather_changed.connect(_on_weather_changed)
 
-# ─── Signal handlers ─────────────────────────────────────────────────
+# ─── Bar styles ──────────────────────────────────────────────────────
+func _setup_bar_styles() -> void:
+	# Bar backgrounds — dark translucent
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = Color(0.06, 0.06, 0.10, 0.80)
+	bg.set_corner_radius_all(4)
+	_stamina_bar.add_theme_stylebox_override("background", bg.duplicate())
+	_oxygen_bar.add_theme_stylebox_override("background", bg.duplicate())
+
+	# Stamina fill — green at full health
+	_sta_fill = StyleBoxFlat.new()
+	_sta_fill.bg_color = Color(0.20, 0.85, 0.30)
+	_sta_fill.set_corner_radius_all(4)
+	_stamina_bar.add_theme_stylebox_override("fill", _sta_fill)
+
+	# Oxygen fill — blue at full saturation
+	_oxy_fill = StyleBoxFlat.new()
+	_oxy_fill.bg_color = Color(0.20, 0.55, 0.95)
+	_oxy_fill.set_corner_radius_all(4)
+	_oxygen_bar.add_theme_stylebox_override("fill", _oxy_fill)
+
+# ─── Stamina ─────────────────────────────────────────────────────────
 func _on_stamina_changed(current: float, maximum: float) -> void:
 	_stamina_bar.max_value = maximum
 	_stamina_bar.value     = current
-	# Colour shift: green → yellow → red
 	var pct := current / maximum
-	var col := Color.GREEN.lerp(Color.RED, 1.0 - pct)
-	var style := _stamina_bar.get_theme_stylebox("fill").duplicate()
-	if style is StyleBoxFlat:
-		style.bg_color = col
-		_stamina_bar.add_theme_stylebox_override("fill", style)
+	# Green (1.0) → Yellow (0.5) → Red (0.0)
+	var col: Color
+	if pct >= 0.50:
+		col = Color(0.20, 0.85, 0.30).lerp(Color(0.95, 0.80, 0.10), (1.0 - pct) * 2.0)
+	else:
+		col = Color(0.95, 0.80, 0.10).lerp(Color(0.92, 0.15, 0.10), (0.5 - pct) * 2.0)
+	_sta_fill.bg_color = col
 
+func _on_stamina_depleted() -> void:
+	# Large centred "EXHAUSTED" notification
+	_show_notification("⚠  EXHAUSTED — Rest to recover  ⚠", 3.5)
+	_notify_label.modulate = Color(1.0, 0.15, 0.10, 1.0)
+
+	# Red screen pulse — loops until stamina_recovered
+	if _exhaust_tween:
+		_exhaust_tween.kill()
+	_exhaust_overlay.modulate.a = 0.30
+	_exhaust_tween = create_tween().set_loops()
+	_exhaust_tween.tween_property(_exhaust_overlay, "modulate:a", 0.04, 0.75)
+	_exhaust_tween.tween_property(_exhaust_overlay, "modulate:a", 0.28, 0.75)
+
+func _on_stamina_recovered() -> void:
+	if _exhaust_tween:
+		_exhaust_tween.kill()
+		_exhaust_tween = null
+	var tw := create_tween()
+	tw.tween_property(_exhaust_overlay, "modulate:a", 0.0, 0.5)
+	_show_notification("Stamina recovered.", 1.5)
+	_notify_label.modulate = Color(0.7, 1.0, 0.7, 1.0)
+
+# ─── Oxygen ──────────────────────────────────────────────────────────
 func _on_oxygen_changed(current: float, maximum: float) -> void:
 	_oxygen_bar.max_value = maximum
 	_oxygen_bar.value     = current
 	var pct := current / maximum
-	if pct < 0.25:
-		var style := _oxygen_bar.get_theme_stylebox("fill").duplicate()
-		if style is StyleBoxFlat:
-			style.bg_color = Color.ORANGE_RED
-			_oxygen_bar.add_theme_stylebox_override("fill", style)
 
+	# Blue (1.0) → Teal (0.5) → Orange (0.25) → Red (0.0)
+	var col: Color
+	if pct >= 0.50:
+		col = Color(0.20, 0.55, 0.95).lerp(Color(0.20, 0.85, 0.80), (1.0 - pct) * 2.0)
+	elif pct >= 0.25:
+		col = Color(0.20, 0.85, 0.80).lerp(Color(0.95, 0.60, 0.10), (0.5 - pct) * 4.0)
+	else:
+		col = Color(0.95, 0.60, 0.10).lerp(Color(0.92, 0.10, 0.08), (0.25 - pct) * 4.0)
+	_oxy_fill.bg_color = col
+
+	# Hypoxia overlay — blue tint ramps from 0% at 20% O₂ to 30% at 0%
+	var hypoxia_a := clampf((0.20 - pct) * 1.50, 0.0, 0.30)
+	_hypoxia_overlay.modulate.a = hypoxia_a
+
+	# Pulse bar below 10% O₂
+	if pct < 0.10:
+		if _o2_pulse_tween == null or not _o2_pulse_tween.is_running():
+			_o2_pulse_tween = create_tween().set_loops()
+			_o2_pulse_tween.tween_property(_oxygen_bar, "modulate:a", 0.25, 0.35)
+			_o2_pulse_tween.tween_property(_oxygen_bar, "modulate:a", 1.0, 0.35)
+	elif pct >= 0.10:
+		if _o2_pulse_tween and _o2_pulse_tween.is_running():
+			_o2_pulse_tween.kill()
+			_o2_pulse_tween = null
+			_oxygen_bar.modulate.a = 1.0
+
+func _on_oxygen_depleted() -> void:
+	_show_notification("⚠  NO OXYGEN — Use an O₂ tank!  ⚠", 5.0)
+	_notify_label.modulate = Color(1.0, 0.45, 0.0, 1.0)
+
+# ─── Altitude / Zone ─────────────────────────────────────────────────
 func _on_altitude_changed(metres: float) -> void:
 	_altitude_label.text = "%.0f m" % metres
-	_zone_label.text     = _zone_name(GameManager.current_zone)
+	var zone := GameManager.current_zone
+	_zone_label.text = _zone_name(zone)
+	# Zone label colour: cool blue at base → angry red in death zone
+	var zone_pct := float(zone) / 6.0
+	_zone_label.modulate = Color(0.6, 0.85, 1.0).lerp(Color(1.0, 0.3, 0.2), zone_pct)
 
 func _on_gear_changed(score: int) -> void:
 	_gear_label.text = "⚙ %d" % score
@@ -65,7 +155,8 @@ func _on_weather_changed(weather_name: String) -> void:
 
 # ─── Notification toast ──────────────────────────────────────────────
 func _show_notification(message: String, duration: float) -> void:
-	_notify_label.text = message
+	_notify_label.text     = message
+	_notify_label.modulate = Color(1, 1, 1, 0)   # reset to white alpha-0
 	if _notify_tween:
 		_notify_tween.kill()
 	_notify_tween = create_tween()
@@ -76,11 +167,11 @@ func _hide_notification() -> void:
 	if _notify_tween:
 		_notify_tween.kill()
 	_notify_tween = create_tween()
-	_notify_tween.tween_property(_notify_label, "modulate:a", 0.0, 0.5)
+	_notify_tween.tween_property(_notify_label, "modulate:a", 0.0, 0.55)
 
-# ─── Touch controls visibility ───────────────────────────────────────
-func show_touch_controls(visible: bool) -> void:
-	_touch_controls.visible = visible
+# ─── Touch controls ──────────────────────────────────────────────────
+func show_touch_controls(v: bool) -> void:
+	_touch_controls.visible = v
 
 # ─── Helpers ─────────────────────────────────────────────────────────
 func _zone_name(zone: int) -> String:
