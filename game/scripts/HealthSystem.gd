@@ -54,6 +54,9 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if _is_dead:
 		return
+	# No damage ticking once the summit has been reached.
+	if GameManager.current_state == GameManager.GameState.SUMMIT:
+		return
 	_apply_cold(delta)
 
 # ─── Cold exposure & frostbite ───────────────────────────────────────
@@ -135,6 +138,8 @@ func _die() -> void:
 		return
 	_is_dead = true
 	EventBus.health_depleted.emit()
+	EventBus.screen_shake.emit(1.0, 0.50)
+	AudioManager.play_event("death")
 	EventBus.player_died.emit()
 
 func _on_respawned(_cp_index: int) -> void:

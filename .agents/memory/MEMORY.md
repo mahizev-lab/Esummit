@@ -1,3 +1,6 @@
 - [Altitude scale](altitude-scale.md) — PX_PER_METRE=2.0 is the game scale; 14.34 was the original realistic scale that made zones unreachable.
 - [PlayerSprite dead animation](playersprite-dead.md) — self.rotation used for collapse; reset guarded by draw_state != DEAD in state-transition block.
 - [EventBus duplicate toast bug](eventbus-toast-ordering.md) — signals emitted synchronously; never emit show_notification in same function that also emits a state signal whose HUD handler calls show_notification.
+- [Summit/death race fix](summit-death-race.md) — SUMMIT state must guard _on_player_died + post-await validation; HealthSystem._process must also skip cold ticking when SUMMIT.
+- [Audio asset wiring](audio-asset-wiring.md) — AudioManager.register_sfx/register_bgm slots; all null by default; play_event is a no-op without assets.
+- [Screen shake architecture](screen-shake-arch.md) — ScreenShake.gd is a child of Camera2D, spawned at runtime by Level._spawn_screen_shake(); EventBus.screen_shake signal drives it.

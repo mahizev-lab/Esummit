@@ -7,7 +7,7 @@ extends Control
 @onready var _settings_btn:  Button = $VBox/SettingsBtn
 @onready var _version_label: Label  = $VersionLabel
 
-var _transition_rect: ColorRect = null
+var _settings_scene := preload("res://ui/SettingsScreen.tscn")
 
 # ─── Lifecycle ───────────────────────────────────────────────────────
 func _ready() -> void:
@@ -15,9 +15,15 @@ func _ready() -> void:
 	_continue_btn.pressed.connect(_on_continue)
 	_settings_btn.pressed.connect(_on_settings)
 
-	# Disable Continue if no save file exists
+	# Enable Continue only if a save file exists
 	var has_save := SaveSystem.load_game()
 	_continue_btn.disabled = not has_save
+
+	# Show saved stats on Continue button if save exists
+	if has_save:
+		var cp  := SaveSystem.get_checkpoint()
+		var alt := SaveSystem.save_data.get("altitude_m", 5364.0)
+		_continue_btn.text = "Continue Climb  (CP %d · %.0f m)" % [cp, alt]
 
 	# Fade in
 	modulate.a = 0.0
@@ -34,9 +40,12 @@ func _on_continue() -> void:
 	_transition_to_game()
 
 func _on_settings() -> void:
-	## Settings screen — wired in a later step.
-	## For now, show a notification placeholder.
-	EventBus.show_notification.emit("Settings coming soon!", 2.0)
+	if get_node_or_null("SettingsScreen") != null:
+		return   # already open
+	var settings := _settings_scene.instantiate()
+	settings.name = "SettingsScreen"
+	add_child(settings)
+	settings.closed.connect(func(): settings.queue_free())
 
 # ─── Scene transition ────────────────────────────────────────────────
 func _transition_to_game() -> void:

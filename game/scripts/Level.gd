@@ -28,10 +28,12 @@ const SUMMIT_Y     := -5150.0   # approx; exact depends on platform cy
 
 var _checkpoint_scene := preload("res://scenes/Checkpoint.tscn")
 var _anchor_scene     := preload("res://scenes/IceScrewAnchor.tscn")
+var _shake_script     := preload("res://scripts/ScreenShake.gd")
 
 # ─── Lifecycle ───────────────────────────────────────────────────────
 func _ready() -> void:
 	_attach_camera_to_player()
+	_spawn_screen_shake()
 	_create_terrain()
 	_create_kill_zone()
 	_place_checkpoints()
@@ -280,3 +282,9 @@ func _on_player_respawned(checkpoint_index: int) -> void:
 		var target_pos: Vector2 = cps[checkpoint_index].global_position + Vector2(0, -50)
 		_player.global_position = target_pos
 		_player.velocity        = Vector2.ZERO
+
+# ─── Screen shake ────────────────────────────────────────────────────
+func _spawn_screen_shake() -> void:
+	var shake := _shake_script.new()
+	shake.name = "ScreenShake"
+	_camera.add_child(shake)

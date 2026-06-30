@@ -33,6 +33,7 @@ func save_game() -> void:
 	save_data["altitude_m"]     = GameManager.player_altitude_m
 	save_data["gear_score"]     = GameManager.gear_score
 	save_data["deaths"]         = GameManager.deaths_this_run
+	save_data["play_time_secs"] = GameManager.play_time_secs
 
 	for section in save_data:
 		if save_data[section] is Dictionary:

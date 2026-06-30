@@ -1,6 +1,6 @@
 ## GameManager.gd
 ## Central game state authority.
-## Tracks altitude, current zone, game phase, and session stats.
+## Tracks altitude, current zone, game phase, session stats, and play time.
 extends Node
 
 # ─── Enums ───────────────────────────────────────────────────────────
@@ -50,14 +50,18 @@ const ZONE_STAMINA_REGEN := {
 
 # ─── State ───────────────────────────────────────────────────────────
 var current_state: GameState = GameState.MENU
-var current_zone: Zone = Zone.BASE_CAMP
+var current_zone:  Zone      = Zone.BASE_CAMP
 var player_altitude_m: float = 5364.0   # metres above sea level
-var summit_reached: bool = false
+var summit_reached:    bool  = false
 
-# Session stats (not saved — reset each run)
-var session_start_time: float = 0.0
+# Session stats
+var session_start_time:       float = 0.0
 var total_distance_climbed_m: float = 0.0
-var deaths_this_run: int = 0
+var deaths_this_run:          int   = 0
+
+## Cumulative play time (seconds) loaded from save + current session.
+## Incremented every frame while PLAYING.  SaveSystem reads this on save.
+var play_time_secs: float = 0.0
 
 # Gear score from upgrades (affects all systems)
 var gear_score: int = 0
@@ -68,10 +72,16 @@ func _ready() -> void:
 	EventBus.player_reached_summit.connect(_on_player_reached_summit)
 	EventBus.checkpoint_reached.connect(_on_checkpoint_reached)
 
+func _process(delta: float) -> void:
+	if current_state == GameState.PLAYING:
+		play_time_secs += delta
+
 # ─── Public API ──────────────────────────────────────────────────────
 func start_game() -> void:
-	current_state = GameState.PLAYING
+	current_state      = GameState.PLAYING
 	session_start_time = Time.get_unix_time_from_system()
+	# Resume cumulative play time from the persisted save.
+	play_time_secs     = SaveSystem.save_data.get("play_time_secs", 0.0)
 	EventBus.altitude_changed.emit(player_altitude_m)
 
 func pause_game() -> void:
@@ -123,6 +133,7 @@ func _on_zone_changed(zone: Zone) -> void:
 	var msg := "Entered: %s (%.0f m)" % [zone_names[zone],
 			ALTITUDE_ZONE_THRESHOLDS[zone]]
 	EventBus.show_notification.emit(msg, 3.0)
+	EventBus.zone_changed.emit(zone)
 
 func _on_player_died() -> void:
 	deaths_this_run += 1
@@ -130,7 +141,7 @@ func _on_player_died() -> void:
 
 func _on_player_reached_summit() -> void:
 	summit_reached = true
-	current_state = GameState.SUMMIT
+	current_state  = GameState.SUMMIT
 
 func _on_checkpoint_reached(_index: int) -> void:
 	SaveSystem.save_game()

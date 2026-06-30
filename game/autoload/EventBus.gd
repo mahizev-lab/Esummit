@@ -57,3 +57,9 @@ signal damage_flash(source: String)
 signal show_notification(message: String, duration: float)
 signal altitude_changed(meters: float)
 signal game_paused(is_paused: bool)
+
+# ─── Camera / VFX signals ────────────────────────────────────────────
+## Shake the Camera2D.  intensity 0..1 (1 = full ±12 px), duration in seconds.
+signal screen_shake(intensity: float, duration: float)
+## Fired by GameManager when the player enters a new altitude zone.
+signal zone_changed(new_zone: int)

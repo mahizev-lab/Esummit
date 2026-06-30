@@ -96,6 +96,14 @@ func _physics_process(delta: float) -> void:
 	# 5. Fall-damage: player just landed after being airborne with downward velocity
 	if is_on_floor() and not grounded_last_frame and pre_slide_vy > 0.0 and _health != null:
 		_health.take_fall_damage(pre_slide_vy)
+	# Landing audio and camera shake (runs independently of health threshold)
+	if is_on_floor() and not grounded_last_frame and pre_slide_vy > 0.0:
+		if pre_slide_vy >= 600.0:
+			AudioManager.play_event("land_hard", 0.0, 0.05)
+			EventBus.screen_shake.emit(
+				clampf((pre_slide_vy - 600.0) / 600.0 * 0.7, 0.10, 0.70), 0.30)
+		else:
+			AudioManager.play_event("land_soft", 0.0, 0.10)
 	# 6. Derive state from collision results
 	_update_state(delta)
 	# 7. Sync visuals
@@ -222,6 +230,7 @@ func _try_jump() -> void:
 
 func _do_jump(v: float) -> void:
 	velocity.y     = v
+	AudioManager.play_event("jump", 0.0, 0.06)
 	_coyote_active = false
 	_jump_buffered = false
 	_jump_buf_timer.stop()
@@ -279,10 +288,12 @@ func _try_swing_axe() -> void:
 		EventBus.show_notification.emit("Too tired to swing!", 1.5)
 		return
 	_axe_node.swing(_facing_right)
+	AudioManager.play_event("axe_swing", -2.0, 0.08)
 	if _stamina:
 		_stamina.drain(10.0)
 
 func _on_axe_embedded(_world_pos: Vector2) -> void:
+	AudioManager.play_event("axe_embed", 0.0, 0.05)
 	_axe_embedded = true
 	state         = State.AXE_HANG
 	velocity.y    = 0.0
