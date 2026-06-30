@@ -1,0 +1,3 @@
+- [Altitude scale](altitude-scale.md) — PX_PER_METRE=2.0 is the game scale; 14.34 was the original realistic scale that made zones unreachable.
+- [PlayerSprite dead animation](playersprite-dead.md) — self.rotation used for collapse; reset guarded by draw_state != DEAD in state-transition block.
+- [EventBus duplicate toast bug](eventbus-toast-ordering.md) — signals emitted synchronously; never emit show_notification in same function that also emits a state signal whose HUD handler calls show_notification.
