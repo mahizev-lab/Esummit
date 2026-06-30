@@ -1,0 +1,163 @@
+name: Build Android APK
+
+# Triggers: every push to main/master, or manually from the Actions tab.
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+env:
+  GODOT_VERSION: "4.4"
+  GODOT_RELEASE: "stable"
+  EXPORT_PRESET: "Android"
+  APK_NAME: "everest_summit_8849"
+
+jobs:
+  export-android:
+    name: Export Android APK
+    runs-on: ubuntu-22.04   # pinned for Android-SDK stability
+
+    steps:
+
+      # ── 1. Source ──────────────────────────────────────────────────────────
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # ── 2. Java 17 (required by Godot 4 Android export) ───────────────────
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      # ── 3. Android SDK components ──────────────────────────────────────────
+      # ubuntu-22.04 ships the SDK at $ANDROID_SDK_ROOT; we just need the
+      # right platform + build-tools versions to match our min/target SDK.
+      - name: Install Android SDK platform & build-tools
+        run: |
+          set -euo pipefail
+          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-34" \
+            "build-tools;34.0.0" \
+            "platform-tools"
+
+      # ── 4. Godot 4.4 headless binary ──────────────────────────────────────
+      # We use the standard linux.x86_64 binary; ubuntu-22.04 provides the
+      # X11/display libs it links against even in --headless mode.
+      - name: Install Godot runtime dependencies
+        run: sudo apt-get install -y libx11-6 libxcursor1 libxinerama1 libxrandr2 libxrender1 libgl1
+
+      - name: Download Godot ${{ env.GODOT_VERSION }}-${{ env.GODOT_RELEASE }}
+        run: |
+          BASE="https://github.com/godotengine/godot/releases/download"
+          TAG="${{ env.GODOT_VERSION }}-${{ env.GODOT_RELEASE }}"
+          wget -q "$BASE/$TAG/Godot_v${TAG}_linux.x86_64.zip" -O godot.zip
+          unzip -q godot.zip
+          mv "Godot_v${TAG}_linux.x86_64" godot
+          chmod +x godot
+          echo "Godot version: $(./godot --version)"
+
+      # ── 5. Export templates ────────────────────────────────────────────────
+      - name: Download and install export templates
+        run: |
+          BASE="https://github.com/godotengine/godot/releases/download"
+          TAG="${{ env.GODOT_VERSION }}-${{ env.GODOT_RELEASE }}"
+          wget -q "$BASE/$TAG/Godot_v${TAG}_export_templates.tpz" -O templates.tpz
+          TDIR="$HOME/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.${{ env.GODOT_RELEASE }}"
+          mkdir -p "$TDIR"
+          unzip -q templates.tpz -d /tmp/tpl
+          mv /tmp/tpl/templates/* "$TDIR/"
+          echo "Templates installed to $TDIR"
+          ls "$TDIR" | grep android | head -5
+
+      # ── 6. Godot editor settings (Android SDK path + keystore) ────────────
+      - name: Configure Godot editor settings
+        run: |
+          mkdir -p "$HOME/.config/godot"
+          # Use a Python heredoc to avoid YAML/shell indentation ambiguity.
+          python3 - <<'PYEOF'
+import os, pathlib
+sdk   = os.environ["ANDROID_SDK_ROOT"]
+ws    = os.environ["GITHUB_WORKSPACE"]
+lines = [
+    "[gd_resource type=\"EditorSettings\" format=3]",
+    "",
+    "[resource]",
+    f"export/android/android_sdk_path = \"{sdk}\"",
+    f"export/android/debug_keystore = \"{ws}/debug.keystore\"",
+    "export/android/debug_keystore_user = \"androiddebugkey\"",
+    "export/android/debug_keystore_pass = \"android\"",
+    "export/android/force_system_user = false",
+    "export/android/shutdown_adb_on_exit = true",
+    "export/android/timestamped_builds = false",
+]
+dest = pathlib.Path.home() / ".config/godot/editor_settings-4.tres"
+dest.write_text("\n".join(lines) + "\n")
+print(f"Wrote {dest}")
+PYEOF
+
+      # ── 7. Debug keystore ─────────────────────────────────────────────────
+      # Generated fresh each run; standard Android debug credentials so the
+      # APK can be sideloaded on any device.
+      - name: Generate debug keystore
+        run: |
+          keytool -genkey -v \
+            -keystore "$GITHUB_WORKSPACE/debug.keystore" \
+            -alias androiddebugkey \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass android -keypass android \
+            -dname "CN=Android Debug,O=Android,C=US" \
+            -noprompt
+          echo "Keystore created at $GITHUB_WORKSPACE/debug.keystore"
+
+      # ── 8. Inject keystore into export_presets.cfg ────────────────────────
+      - name: Patch export_presets.cfg with keystore paths
+        run: |
+          python3 ci/patch_export_presets.py \
+            "$GITHUB_WORKSPACE/game/export_presets.cfg" \
+            "$GITHUB_WORKSPACE/debug.keystore" \
+            "androiddebugkey" \
+            "android"
+
+      # ── 9. Placeholder assets if not committed ────────────────────────────
+      # The export fails if icon.png / splash.png are missing.
+      # Committed real assets take priority over these.
+      - name: Generate placeholder icon and splash if missing
+        run: |
+          python3 ci/make_placeholder_assets.py game/assets
+
+      # ── 10. Create build output directory ─────────────────────────────────
+      - name: Create build output directory
+        run: mkdir -p game/builds
+
+      # ── 11. Godot export ──────────────────────────────────────────────────
+      - name: Export debug APK
+        run: |
+          cd "$GITHUB_WORKSPACE/game"
+          "$GITHUB_WORKSPACE/godot" --headless \
+            --export-debug "${{ env.EXPORT_PRESET }}" \
+            "builds/${{ env.APK_NAME }}.apk" \
+            2>&1
+        # Non-zero exit = export error; let the verify step give a clear message.
+        continue-on-error: false
+
+      # ── 12. Verify ────────────────────────────────────────────────────────
+      - name: Verify APK was produced
+        run: |
+          APK="game/builds/${{ env.APK_NAME }}.apk"
+          if [ -f "$APK" ]; then
+            SIZE=$(du -h "$APK" | cut -f1)
+            echo "✓ APK created: $APK ($SIZE)"
+          else
+            echo "✗ APK not found — check the export step logs above"
+            exit 1
+          fi
+
+      # ── 13. Upload artifact ───────────────────────────────────────────────
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: everest-summit-8849-debug-run${{ github.run_number }}
+          path: game/builds/${{ env.APK_NAME }}.apk
+          retention-days: 30
+          if-no-files-found: error
